@@ -104,6 +104,35 @@ enum TranscriptTests {
     failed += check("keyboard persian prefix") {
       "fa-IR".lowercased().hasPrefix("fa")
     }
+    failed += check("live partials are typed before commit") {
+      var t = Transcript()
+      var typed = ""
+      t.apply([["type": "commit", "words": [["text": "Hello"]]]])
+      let first = Typing.plan(from: typed, to: t.liveText)
+      typed = simulate(from: typed, plan: first)
+      t.apply([["type": "partial", "open": [["text": "wor"]], "tail": [["text": "ld"]]]])
+      let second = Typing.plan(from: typed, to: t.liveText)
+      typed = simulate(from: typed, plan: second)
+      return typed == "Hello wor ld" && second.actions == [.text(" wor ld")]
+    }
+    failed += check("live tail is corrected when words finalize") {
+      var t = Transcript()
+      t.apply([["type": "commit", "words": [["text": "Hello"]]]])
+      t.apply([["type": "partial", "open": [["text": "wor"]], "tail": [["text": "ld"]]]])
+      var typed = simulate(from: "", plan: Typing.plan(from: "", to: t.liveText))
+      t.apply([["type": "commit", "words": [["text": "world"]]]])
+      let plan = Typing.plan(from: typed, to: t.liveText)
+      typed = simulate(from: typed, plan: plan)
+      return typed == "Hello world" && !plan.isEmpty
+    }
+    failed += check("finish types text shown only in tail") {
+      var t = Transcript()
+      t.apply([
+        ["type": "commit", "words": [["text": "Hello"]]],
+        ["type": "partial", "open": [], "tail": [["text": "world"]]],
+      ])
+      return t.committedText == "Hello" && t.liveText == "Hello world"
+    }
     if failed > 0 {
       fputs("\(failed) tests failed\n", stderr)
       exit(1)

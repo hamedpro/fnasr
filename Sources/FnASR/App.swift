@@ -244,10 +244,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     Task { await boot(repair: true) }
   }
 
-  private func panelLanguage() -> String {
-    InputLanguage.title(for: holdLanguage)
-  }
-
   private func refreshLanguage() {
     menu.setLanguage(InputLanguage.current())
   }
@@ -359,7 +355,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
           self.audio.stop()
           return
         }
-        self.panel.show("", language: self.panelLanguage())
+        self.panel.show(language: self.holdLanguage)
       } catch {
         await engine.cancel()
         self.outputMute.restore()
@@ -380,7 +376,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     stopInactivityTimer()
     outputMute.restore()
     audio.stop()
-    panel.show("Finishing…", language: panelLanguage())
     menu.setStatus("Finishing…")
     let gen = generation
     let engine = self.engine
@@ -424,11 +419,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     if transcript != before {
       restartInactivityTimer()
     }
-    let next = transcript.committedText
+    let next = transcript.liveText
     let plan = Typing.plan(from: typed, to: next)
-    if !finished {
-      panel.show(transcript.liveText, language: panelLanguage())
-    }
     guard !plan.isEmpty else { return }
     guard Permissions.accessibilityGranted(), !IsSecureEventInputEnabled() else {
       if !finished {

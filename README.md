@@ -43,7 +43,7 @@ Set **System Settings → Keyboard → Press fn key to → Do Nothing** so macOS
 1. Leave FnASR running. The menu bar shows **Fn**. There is no Dock icon.
 2. Switch the keyboard to Persian or English. The menu shows which language the next session will use.
 3. Click in any text field.
-4. Press **Fn** once to start. Speak; finalized words are typed into the field as they finalize, and a small box shows live words along with the active language.
+4. Press **Fn** once to start. Speak; words are typed into the field as they appear, including the sentence still in progress. If recognition revises an in-progress word, FnASR corrects the typed text with backspaces. A small draggable microphone badge shows **EN** or **FA** for about two seconds; hover over it to keep it visible, and it remembers where you moved it.
 5. Press **Fn** again to stop. The session also closes automatically after 25 seconds with no new words.
 6. Press **Esc** or switch to another app to cancel without finishing. Dictation is refused while macOS secure input (password fields) is active.
 7. Quit from the menu bar when you want dictation off.
