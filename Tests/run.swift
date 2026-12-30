@@ -88,6 +88,19 @@ enum TranscriptTests {
       let plan = Typing.plan(from: "hello world", to: "Hello, world.")
       return simulate(from: "hello world", plan: plan) == "Hello, world."
     }
+    failed += check("commits type incrementally without waiting") {
+      var t = Transcript()
+      var typed = ""
+      t.apply([["type": "commit", "words": [["text": "Hello"]]]])
+      let first = Typing.plan(from: typed, to: t.committedText)
+      typed = simulate(from: typed, plan: first)
+      t.apply([["type": "commit", "words": [["text": "world"]]]])
+      let second = Typing.plan(from: typed, to: t.committedText)
+      typed = simulate(from: typed, plan: second)
+      return first.actions == [.text("Hello")]
+        && second.actions == [.text(" world")]
+        && typed == "Hello world"
+    }
     failed += check("keyboard persian prefix") {
       "fa-IR".lowercased().hasPrefix("fa")
     }

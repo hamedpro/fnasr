@@ -46,15 +46,20 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
   private var targetPID: pid_t?
   private var booting = false
   private var permissionTimer: Timer?
+  private var inactivityTimer: Timer?
+  private let inactivityTimeout: TimeInterval = 5
 
   func applicationDidFinishLaunching(_ notification: Notification) {
     menu.onQuit = { NSApp.terminate(nil) }
     menu.onPermissions = { [weak self] in self?.askPermissions() }
     menu.onRetry = { [weak self] in self?.retryBoot() }
     menu.onRepair = { [weak self] in self?.repairModels() }
-    hotkey.onDown = { [weak self] in self?.beginHold() }
-    hotkey.onUp = { [weak self] in self?.endHold() }
+    hotkey.onToggle = { [weak self] in self?.toggleDictation() }
     hotkey.onCancel = { [weak self] in self?.cancelHold(reason: "Cancelled") }
+    hotkey.isActive = { [weak self] in
+      guard let self else { return false }
+      return self.state == .listening
+    }
     refreshLanguage()
     NotificationCenter.default.addObserver(
       forName: Notification.Name("com.apple.Carbon.TISNotifySelectedKeyboardInputSourceChanged"),
@@ -69,6 +74,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
   func applicationWillTerminate(_ notification: Notification) {
     permissionTimer?.invalidate()
     permissionTimer = nil
+    inactivityTimer?.invalidate()
+    inactivityTimer = nil
     hotkey.stop()
     audio.stop()
     panel.hide()
@@ -225,6 +232,37 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     menu.setLanguage(InputLanguage.current())
   }
 
+  private func toggleDictation() {
+    switch state {
+    case .ready:
+      beginHold()
+    case .listening:
+      endHold()
+    default:
+      break
+    }
+  }
+
+  private func restartInactivityTimer() {
+    inactivityTimer?.invalidate()
+    inactivityTimer = nil
+    guard state == .listening else { return }
+    inactivityTimer = Timer.scheduledTimer(withTimeInterval: inactivityTimeout, repeats: false) { [weak self] _ in
+      Task { @MainActor in self?.autoFinish() }
+    }
+  }
+
+  private func stopInactivityTimer() {
+    inactivityTimer?.invalidate()
+    inactivityTimer = nil
+  }
+
+  private func autoFinish() {
+    guard state == .listening else { return }
+    Log.app.info("Auto-finishing after \(self.inactivityTimeout, privacy: .public)s without a new word")
+    endHold()
+  }
+
   private func beginHold() {
     guard state == .ready else { return }
     guard Permissions.microphoneGranted(), Permissions.accessibilityGranted() else {
@@ -247,6 +285,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     targetPID = NSWorkspace.shared.frontmostApplication?.processIdentifier
     state = .listening
     menu.setStatus("Listening…")
+    restartInactivityTimer()
     Log.app.info("Hold started for \(self.holdLanguage, privacy: .public)")
 
     let language = holdLanguage
@@ -284,6 +323,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         await engine.cancel()
         self.audio.stop()
         self.panel.hide()
+        self.stopInactivityTimer()
         guard gen == self.generation else { return }
         if self.state == .listening { self.state = .ready }
         self.menu.setStatus("Could not start: \(error.localizedDescription)")
@@ -295,6 +335,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
   private func endHold() {
     guard state == .listening else { return }
     state = .finishing
+    stopInactivityTimer()
     audio.stop()
     panel.show("Finishing…")
     menu.setStatus("Finishing…")
@@ -316,6 +357,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
   private func cancelHold(reason: String) {
     guard state == .listening || state == .finishing else { return }
     generation &+= 1
+    stopInactivityTimer()
     audio.stop()
     panel.hide()
     let engine = self.engine
@@ -333,7 +375,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
       }
       return
     }
+    let before = transcript
     transcript.apply(Transcript.parse(json))
+    if transcript != before {
+      restartInactivityTimer()
+    }
     let next = transcript.committedText
     let plan = Typing.plan(from: typed, to: next)
     if !finished {

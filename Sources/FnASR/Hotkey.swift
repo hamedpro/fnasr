@@ -2,17 +2,14 @@ import ApplicationServices
 import Foundation
 
 final class Hotkey {
-  var onDown: (() -> Void)?
-  var onUp: (() -> Void)?
+  var onToggle: (() -> Void)?
   var onCancel: (() -> Void)?
+  var isActive: (() -> Bool)?
 
   private var tap: CFMachPort?
   private var source: CFRunLoopSource?
   private var held = false
-  private var dictating = false
-  private var cancelled = false
-  private var debounceToken = 0
-  private let debounceDelay: TimeInterval = 0.1
+  private var chorded = false
 
   func start() -> Bool {
     stop()
@@ -44,9 +41,7 @@ final class Hotkey {
     tap = nil
     source = nil
     held = false
-    dictating = false
-    cancelled = false
-    debounceToken += 1
+    chorded = false
   }
 
   private func handle(type: CGEventType, event: CGEvent) -> Unmanaged<CGEvent>? {
@@ -62,57 +57,34 @@ final class Hotkey {
         let down = event.flags.contains(.maskSecondaryFn)
         if down && !held {
           held = true
-          cancelled = false
-          dictating = false
-          debounceToken += 1
-          let token = debounceToken
-          DispatchQueue.main.asyncAfter(deadline: .now() + debounceDelay) { [weak self] in
-            guard let self, self.held, !self.cancelled, !self.dictating,
-                  self.debounceToken == token else { return }
-            self.dictating = true
-            Log.hotkey.debug("Fn held")
-            self.onDown?()
-          }
+          chorded = false
         } else if !down && held {
           held = false
-          debounceToken += 1
-          if dictating {
-            dictating = false
-            Log.hotkey.debug("Fn released")
-            onUp?()
-          } else {
-            cancelled = false
+          let wasChord = chorded
+          chorded = false
+          if !wasChord {
+            Log.hotkey.debug("Fn tapped")
+            onToggle?()
           }
         }
         return Unmanaged.passUnretained(event)
       }
       if held {
-        chord()
+        chorded = true
       }
       return Unmanaged.passUnretained(event)
     }
 
-    if type == .keyDown, held {
-      if key == 53, dictating {
-        debounceToken += 1
-        cancelled = true
-        dictating = false
+    if type == .keyDown {
+      if key == 53, isActive?() == true {
         Log.hotkey.debug("Cancelled with Escape")
         onCancel?()
         return nil
       }
-      chord()
+      if held {
+        chorded = true
+      }
     }
     return Unmanaged.passUnretained(event)
-  }
-
-  private func chord() {
-    debounceToken += 1
-    cancelled = true
-    if dictating {
-      dictating = false
-      Log.hotkey.debug("Fn chord cancelled dictation")
-      onCancel?()
-    }
   }
 }

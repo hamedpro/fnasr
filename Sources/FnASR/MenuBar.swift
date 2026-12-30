@@ -22,7 +22,7 @@ final class MenuBar: NSObject {
     menu.addItem(statusItem)
     menu.addItem(languageItem)
     menu.addItem(.separator())
-    let hint = NSMenuItem(title: "Hold Fn to dictate", action: nil, keyEquivalent: "")
+    let hint = NSMenuItem(title: "Press Fn to start / stop", action: nil, keyEquivalent: "")
     hint.isEnabled = false
     menu.addItem(hint)
     menu.addItem(NSMenuItem(title: "Grant Permissions…", action: #selector(grant), keyEquivalent: ""))

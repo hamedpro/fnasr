@@ -36,16 +36,16 @@ If a prompt is dismissed, open **System Settings → Privacy & Security → Acce
 
 Local builds are signed with a stable **FnASR Local Signing** certificate so the Accessibility grant survives rebuilds. Ad-hoc signing (`codesign --sign -`) would pin the grant to the binary hash and make macOS ask again after every build.
 
-Set **System Settings → Keyboard → Press fn key to → Do Nothing** so macOS dictation or emoji does not react to the same key. Fn chords such as Fn+Delete and Fn+arrows keep working normally and do not start dictation.
+Set **System Settings → Keyboard → Press fn key to → Do Nothing** so macOS dictation or emoji does not react to the same key. Fn chords such as Fn+Delete and Fn+arrows keep working normally and do not toggle dictation.
 
 ## Use
 
 1. Leave FnASR running. The menu bar shows **Fn**. There is no Dock icon.
-2. Switch the keyboard to Persian or English. The menu shows which language the next hold will use.
+2. Switch the keyboard to Persian or English. The menu shows which language the next session will use.
 3. Click in any text field.
-4. Hold **Fn**, speak, release. A small box shows live words; committed words are typed into the field.
-5. Press **Esc** while holding Fn to cancel without typing. Switching to another app also cancels typing.
-6. Dictation is refused while macOS secure input (password fields) is active.
+4. Press **Fn** once to start. Speak; finalized words are typed into the field as they finalize, and a small box shows live words.
+5. Press **Fn** again to stop. The session also closes automatically after 5 seconds with no new words.
+6. Press **Esc** or switch to another app to cancel without finishing. Dictation is refused while macOS secure input (password fields) is active.
 7. Quit from the menu bar when you want dictation off.
 
 ## Build & test
