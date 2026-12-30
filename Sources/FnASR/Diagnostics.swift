@@ -25,6 +25,7 @@ enum Diagnostics {
     print("  accessibility: \(Permissions.accessibilityGranted() ? "granted" : "not granted")")
     print("  secure input: \(IsSecureEventInputEnabled() ? "active" : "off")")
     print("  microphone mode: active=\(AVCaptureDevice.activeMicrophoneMode.rawValue) preferred=\(AVCaptureDevice.preferredMicrophoneMode.rawValue)")
+    print("  audio input: \(AudioInputSource.currentName())")
 
     let models = await ModelStore.validateOnDisk()
     for (spec, ok) in models {
@@ -80,6 +81,7 @@ enum Diagnostics {
     @unknown default: authText = "unknown"
     }
     writeAudioTestLog("audio test: microphone=\(authText)")
+    writeAudioTestLog("audio test: source=\(AudioInputSource.currentName())")
 
     let vp = await captureStats(forceNoVoiceProcessing: false)
     writeAudioTestLog("audio test voiceProcessing: \(vp.text)")

@@ -6,6 +6,7 @@ final class AudioCapture {
   private var converter: AVAudioConverter?
   private var tapInstalled = false
   private var configObserver: NSObjectProtocol?
+  private(set) var isVoiceProcessingActive = false
   private let outFormat = AVAudioFormat(
     commonFormat: .pcmFormatFloat32,
     sampleRate: 16_000,
@@ -154,6 +155,7 @@ final class AudioCapture {
       Log.audio.error("Audio engine failed to start: \(error.localizedDescription, privacy: .public)")
       throw CaptureError("Could not start microphone: \(error.localizedDescription)")
     }
+    isVoiceProcessingActive = voiceProcessing
     Log.audio.info("Audio capture started (voiceProcessing: \(voiceProcessing, privacy: .public))")
   }
 
