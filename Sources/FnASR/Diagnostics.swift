@@ -24,6 +24,7 @@ enum Diagnostics {
     print("  microphone: \(AVCaptureDevice.authorizationStatus(for: .audio) == .authorized ? "granted" : "not granted")")
     print("  accessibility: \(Permissions.accessibilityGranted() ? "granted" : "not granted")")
     print("  secure input: \(IsSecureEventInputEnabled() ? "active" : "off")")
+    print("  microphone mode: active=\(AVCaptureDevice.activeMicrophoneMode.rawValue) preferred=\(AVCaptureDevice.preferredMicrophoneMode.rawValue)")
 
     let models = await ModelStore.validateOnDisk()
     for (spec, ok) in models {

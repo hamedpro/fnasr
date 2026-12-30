@@ -38,6 +38,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
   private let engine = Engine()
   private let audio = AudioCapture()
   private let hotkey = Hotkey()
+  private let outputMute = SystemAudioMute()
+  private static let muteAudioKey = "fnasr.muteSystemAudio"
   private var state: AppState = .starting
   private var transcript = Transcript()
   private var typed = ""
@@ -47,13 +49,22 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
   private var booting = false
   private var permissionTimer: Timer?
   private var inactivityTimer: Timer?
-  private let inactivityTimeout: TimeInterval = 5
+  private let inactivityTimeout: TimeInterval = 25
+
+  private var muteSystemAudio: Bool {
+    UserDefaults.standard.bool(forKey: Self.muteAudioKey)
+  }
 
   func applicationDidFinishLaunching(_ notification: Notification) {
+    UserDefaults.standard.register(defaults: [Self.muteAudioKey: true])
     menu.onQuit = { NSApp.terminate(nil) }
     menu.onPermissions = { [weak self] in self?.askPermissions() }
     menu.onRetry = { [weak self] in self?.retryBoot() }
     menu.onRepair = { [weak self] in self?.repairModels() }
+    menu.onToggleMute = { [weak self] in self?.toggleMuteSystemAudio() }
+    menu.onMicrophoneModes = {
+      AVCaptureDevice.showSystemUserInterface(.microphoneModes)
+    }
     hotkey.onToggle = { [weak self] in self?.toggleDictation() }
     hotkey.onCancel = { [weak self] in self?.cancelHold(reason: "Cancelled") }
     hotkey.isActive = { [weak self] in
@@ -61,6 +72,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
       return self.state == .listening
     }
     refreshLanguage()
+    menu.setMuteSystemAudio(muteSystemAudio)
     NotificationCenter.default.addObserver(
       forName: Notification.Name("com.apple.Carbon.TISNotifySelectedKeyboardInputSourceChanged"),
       object: nil,
@@ -76,6 +88,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     permissionTimer = nil
     inactivityTimer?.invalidate()
     inactivityTimer = nil
+    outputMute.restore()
     hotkey.stop()
     audio.stop()
     panel.hide()
@@ -232,6 +245,19 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     menu.setLanguage(InputLanguage.current())
   }
 
+  private func toggleMuteSystemAudio() {
+    let enabled = !muteSystemAudio
+    UserDefaults.standard.set(enabled, forKey: Self.muteAudioKey)
+    menu.setMuteSystemAudio(enabled)
+    if state == .listening {
+      if enabled {
+        outputMute.mute()
+      } else {
+        outputMute.restore()
+      }
+    }
+  }
+
   private func toggleDictation() {
     switch state {
     case .ready:
@@ -286,7 +312,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     state = .listening
     menu.setStatus("Listening…")
     restartInactivityTimer()
-    Log.app.info("Hold started for \(self.holdLanguage, privacy: .public)")
+    if muteSystemAudio {
+      outputMute.mute()
+    }
+    Log.app.info("Session started for \(self.holdLanguage, privacy: .public)")
 
     let language = holdLanguage
     let engine = self.engine
@@ -294,10 +323,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
       guard let self else { return }
       do {
         try await engine.start(language: language)
-        guard gen == self.generation, self.state == .listening else {
+        guard gen == self.generation else {
           await engine.cancel()
           return
         }
+        guard self.state == .listening else { return }
         try self.audio.start(
           onChunk: { chunk in
             engine.push(chunk) { json in
@@ -313,21 +343,26 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             }
           }
         )
-        guard gen == self.generation, self.state == .listening else {
+        guard gen == self.generation else {
           self.audio.stop()
           await engine.cancel()
+          return
+        }
+        guard self.state == .listening else {
+          self.audio.stop()
           return
         }
         self.panel.show("")
       } catch {
         await engine.cancel()
+        self.outputMute.restore()
         self.audio.stop()
         self.panel.hide()
         self.stopInactivityTimer()
         guard gen == self.generation else { return }
         if self.state == .listening { self.state = .ready }
         self.menu.setStatus("Could not start: \(error.localizedDescription)")
-        Log.app.error("Hold start failed: \(error.localizedDescription, privacy: .public)")
+        Log.app.error("Start failed: \(error.localizedDescription, privacy: .public)")
       }
     }
   }
@@ -336,6 +371,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     guard state == .listening else { return }
     state = .finishing
     stopInactivityTimer()
+    outputMute.restore()
     audio.stop()
     panel.show("Finishing…")
     menu.setStatus("Finishing…")
@@ -358,6 +394,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     guard state == .listening || state == .finishing else { return }
     generation &+= 1
     stopInactivityTimer()
+    outputMute.restore()
     audio.stop()
     panel.hide()
     let engine = self.engine

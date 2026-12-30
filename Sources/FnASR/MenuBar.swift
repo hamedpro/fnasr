@@ -7,11 +7,14 @@ final class MenuBar: NSObject {
   private let item = NSStatusBar.system.statusItem(withLength: NSStatusItem.variableLength)
   private let statusItem = NSMenuItem(title: "Starting…", action: nil, keyEquivalent: "")
   private let languageItem = NSMenuItem(title: "Language: —", action: nil, keyEquivalent: "")
+  private let muteItem = NSMenuItem(title: "Mute System Audio While Dictating", action: #selector(toggleMute), keyEquivalent: "")
   private let retryItem = NSMenuItem(title: "Retry…", action: #selector(retry), keyEquivalent: "")
   var onQuit: (() -> Void)?
   var onPermissions: (() -> Void)?
   var onRetry: (() -> Void)?
   var onRepair: (() -> Void)?
+  var onToggleMute: (() -> Void)?
+  var onMicrophoneModes: (() -> Void)?
 
   override init() {
     super.init()
@@ -26,6 +29,8 @@ final class MenuBar: NSObject {
     hint.isEnabled = false
     menu.addItem(hint)
     menu.addItem(NSMenuItem(title: "Grant Permissions…", action: #selector(grant), keyEquivalent: ""))
+    menu.addItem(NSMenuItem(title: "Microphone Modes…", action: #selector(microphoneModes), keyEquivalent: ""))
+    menu.addItem(muteItem)
     retryItem.isHidden = true
     menu.addItem(retryItem)
     menu.addItem(NSMenuItem(title: "Repair Models…", action: #selector(repair), keyEquivalent: ""))
@@ -49,7 +54,13 @@ final class MenuBar: NSObject {
     retryItem.isHidden = !visible
   }
 
+  func setMuteSystemAudio(_ enabled: Bool) {
+    muteItem.state = enabled ? .on : .off
+  }
+
   @objc private func grant() { onPermissions?() }
+  @objc private func microphoneModes() { onMicrophoneModes?() }
+  @objc private func toggleMute() { onToggleMute?() }
   @objc private func retry() { onRetry?() }
   @objc private func repair() { onRepair?() }
   @objc private func quit() { onQuit?() }

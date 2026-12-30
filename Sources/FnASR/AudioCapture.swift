@@ -24,7 +24,57 @@ final class AudioCapture {
     onInterruption: @escaping () -> Void
   ) throws {
     stop()
+    do {
+      try configureEngine(
+        voiceProcessing: true,
+        onChunk: onChunk,
+        onInterruption: onInterruption
+      )
+    } catch {
+      Log.audio.error("Voice processing start failed: \(error.localizedDescription, privacy: .public); retrying without it")
+      stop()
+      try configureEngine(
+        voiceProcessing: false,
+        onChunk: onChunk,
+        onInterruption: onInterruption
+      )
+    }
+  }
+
+  func stop() {
+    if let configObserver {
+      NotificationCenter.default.removeObserver(configObserver)
+      self.configObserver = nil
+    }
+    if tapInstalled {
+      engine.inputNode.removeTap(onBus: 0)
+      tapInstalled = false
+    }
+    if engine.isRunning { engine.stop() }
+    converter = nil
+  }
+
+  private func configureEngine(
+    voiceProcessing: Bool,
+    onChunk: @escaping ([Float]) -> Void,
+    onInterruption: @escaping () -> Void
+  ) throws {
     let input = engine.inputNode
+    if voiceProcessing {
+      if !input.isVoiceProcessingEnabled {
+        try input.setVoiceProcessingEnabled(true)
+      }
+      if #available(macOS 14.0, *) {
+        var ducking = input.voiceProcessingOtherAudioDuckingConfiguration
+        ducking.enableAdvancedDucking = false
+        ducking.duckingLevel = .min
+        input.voiceProcessingOtherAudioDuckingConfiguration = ducking
+      }
+      Log.audio.info("Voice processing enabled")
+    } else if input.isVoiceProcessingEnabled {
+      try? input.setVoiceProcessingEnabled(false)
+    }
+
     let inFormat = input.outputFormat(forBus: 0)
     guard inFormat.channelCount > 0, inFormat.sampleRate > 0 else {
       throw CaptureError("No microphone input available")
@@ -53,20 +103,7 @@ final class AudioCapture {
       Log.audio.error("Audio engine failed to start: \(error.localizedDescription, privacy: .public)")
       throw CaptureError("Could not start microphone: \(error.localizedDescription)")
     }
-    Log.audio.info("Audio capture started")
-  }
-
-  func stop() {
-    if let configObserver {
-      NotificationCenter.default.removeObserver(configObserver)
-      self.configObserver = nil
-    }
-    if tapInstalled {
-      engine.inputNode.removeTap(onBus: 0)
-      tapInstalled = false
-    }
-    if engine.isRunning { engine.stop() }
-    converter = nil
+    Log.audio.info("Audio capture started (voiceProcessing: \(voiceProcessing, privacy: .public))")
   }
 
   private func convert(_ buffer: AVAudioPCMBuffer) -> [Float]? {

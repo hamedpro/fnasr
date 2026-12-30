@@ -44,9 +44,17 @@ Set **System Settings → Keyboard → Press fn key to → Do Nothing** so macOS
 2. Switch the keyboard to Persian or English. The menu shows which language the next session will use.
 3. Click in any text field.
 4. Press **Fn** once to start. Speak; finalized words are typed into the field as they finalize, and a small box shows live words.
-5. Press **Fn** again to stop. The session also closes automatically after 5 seconds with no new words.
+5. Press **Fn** again to stop. The session also closes automatically after 25 seconds with no new words.
 6. Press **Esc** or switch to another app to cancel without finishing. Dictation is refused while macOS secure input (password fields) is active.
 7. Quit from the menu bar when you want dictation off.
+
+## System sound and echo
+
+FnASR uses Apple's voice-processing/echo-cancellation path on the microphone input, using what the Mac is playing as a reference to suppress speaker leakage. If voice processing cannot start on a device, it automatically falls back to normal microphone capture.
+
+The menu item **Mute System Audio While Dictating** (on by default) additionally mutes the current output device for the duration of a session and restores its previous mute state when the session finishes or is cancelled. Uncheck it if you want music or a call to keep playing while you dictate.
+
+**Microphone Modes…** opens the macOS microphone-mode picker, where macOS may offer Voice Isolation for the active input. Voice Isolation is a system-controlled mode (the API is read-only for apps), so FnASR cannot force it; it depends on the user/device selection.
 
 ## Build & test
 
