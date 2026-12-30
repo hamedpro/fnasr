@@ -74,6 +74,12 @@ Diagnostics:
 
 This prints permission status, verifies the model files, and loads the engine with an empty session.
 
+To check live microphone capture (voice-processing and fallback paths), launch the installed app with `--audio-test`; results are written to `~/Library/Application Support/FnASR/audio-test.log`:
+
+```bash
+open -n -W -a /Applications/FnASR.app --args --audio-test
+```
+
 ## This machine
 
 FnASR was built and installed on the author's Mac at `/Applications/FnASR.app`. Start it with:

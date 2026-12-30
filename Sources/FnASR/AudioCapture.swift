@@ -2,7 +2,7 @@ import AVFoundation
 import Foundation
 
 final class AudioCapture {
-  private let engine = AVAudioEngine()
+  private var engine: AVAudioEngine?
   private var converter: AVAudioConverter?
   private var tapInstalled = false
   private var configObserver: NSObjectProtocol?
@@ -20,10 +20,19 @@ final class AudioCapture {
   }
 
   func start(
+    forceNoVoiceProcessing: Bool = false,
     onChunk: @escaping ([Float]) -> Void,
     onInterruption: @escaping () -> Void
   ) throws {
     stop()
+    if forceNoVoiceProcessing {
+      try configureEngine(
+        voiceProcessing: false,
+        onChunk: onChunk,
+        onInterruption: onInterruption
+      )
+      return
+    }
     do {
       try configureEngine(
         voiceProcessing: true,
@@ -46,11 +55,14 @@ final class AudioCapture {
       NotificationCenter.default.removeObserver(configObserver)
       self.configObserver = nil
     }
-    if tapInstalled {
-      engine.inputNode.removeTap(onBus: 0)
-      tapInstalled = false
+    if let engine {
+      if tapInstalled {
+        engine.inputNode.removeTap(onBus: 0)
+        tapInstalled = false
+      }
+      if engine.isRunning { engine.stop() }
     }
-    if engine.isRunning { engine.stop() }
+    engine = nil
     converter = nil
   }
 
@@ -59,42 +71,81 @@ final class AudioCapture {
     onChunk: @escaping ([Float]) -> Void,
     onInterruption: @escaping () -> Void
   ) throws {
+    let engine = AVAudioEngine()
+    self.engine = engine
     let input = engine.inputNode
+    let startTime = Date()
+
+    let tapFormat: AVAudioFormat
     if voiceProcessing {
-      if !input.isVoiceProcessingEnabled {
-        try input.setVoiceProcessingEnabled(true)
-      }
+      try input.setVoiceProcessingEnabled(true)
       if #available(macOS 14.0, *) {
         var ducking = input.voiceProcessingOtherAudioDuckingConfiguration
         ducking.enableAdvancedDucking = false
         ducking.duckingLevel = .min
         input.voiceProcessingOtherAudioDuckingConfiguration = ducking
       }
-      Log.audio.info("Voice processing enabled")
-    } else if input.isVoiceProcessingEnabled {
-      try? input.setVoiceProcessingEnabled(false)
+      let nodeFormat = input.outputFormat(forBus: 0)
+      let hardwareRate = input.inputFormat(forBus: 0).sampleRate
+      let rate = nodeFormat.sampleRate > 0 ? nodeFormat.sampleRate : hardwareRate
+      guard rate > 0, let mono = AVAudioFormat(standardFormatWithSampleRate: rate, channels: 1) else {
+        stop()
+        throw CaptureError("No microphone input available")
+      }
+      tapFormat = mono
+      Log.audio.info("Voice processing enabled (node channels \(nodeFormat.channelCount), tap rate \(rate, privacy: .public))")
+    } else {
+      let nodeFormat = input.outputFormat(forBus: 0)
+      guard nodeFormat.channelCount > 0, nodeFormat.sampleRate > 0 else {
+        stop()
+        throw CaptureError("No microphone input available")
+      }
+      tapFormat = nodeFormat
+      Log.audio.info("Audio tap without voice processing (\(nodeFormat.channelCount, privacy: .public)ch, \(nodeFormat.sampleRate, privacy: .public)Hz)")
     }
 
-    let inFormat = input.outputFormat(forBus: 0)
-    guard inFormat.channelCount > 0, inFormat.sampleRate > 0 else {
-      throw CaptureError("No microphone input available")
-    }
-    guard let converter = AVAudioConverter(from: inFormat, to: outFormat) else {
+    guard let converter = AVAudioConverter(from: tapFormat, to: outFormat) else {
+      stop()
       throw CaptureError("Could not set up audio converter")
     }
     self.converter = converter
-    input.installTap(onBus: 0, bufferSize: 2048, format: inFormat) { [weak self] buffer, _ in
+
+    input.installTap(onBus: 0, bufferSize: 2048, format: tapFormat) { [weak self] buffer, _ in
       guard let self, let converted = self.convert(buffer) else { return }
       onChunk(converted)
     }
     tapInstalled = true
+
     configObserver = NotificationCenter.default.addObserver(
       forName: .AVAudioEngineConfigurationChange,
       object: engine,
       queue: nil
-    ) { _ in
-      DispatchQueue.main.async { onInterruption() }
+    ) { [weak self] _ in
+      DispatchQueue.main.async { [weak self] in
+        guard let self, self.engine === engine else { return }
+        if Date().timeIntervalSince(startTime) < 1.0 {
+          if engine.isRunning {
+            Log.audio.info("Ignoring startup configuration change")
+            return
+          }
+          do {
+            try engine.start()
+            Log.audio.info("Restarted audio engine after startup configuration change")
+            return
+          } catch {
+            Log.audio.error("Audio engine restart failed: \(error.localizedDescription, privacy: .public)")
+            onInterruption()
+            return
+          }
+        }
+        if engine.isRunning {
+          Log.audio.info("Ignoring configuration change while engine is running")
+          return
+        }
+        onInterruption()
+      }
     }
+
     engine.prepare()
     do {
       try engine.start()

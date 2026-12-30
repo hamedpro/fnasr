@@ -20,6 +20,9 @@ enum AppState: Equatable {
 @main
 enum FnASRMain {
   static func main() {
+    if CommandLine.arguments.contains("--audio-test") {
+      exit(Diagnostics.runAudioTest())
+    }
     if CommandLine.arguments.contains("--diagnose") {
       exit(Diagnostics.run())
     }

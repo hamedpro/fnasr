@@ -55,4 +55,103 @@ enum Diagnostics {
     print(failures == 0 ? "diagnostics: OK" : "diagnostics: \(failures) problem(s)")
     return failures == 0 ? 0 : 1
   }
+
+  static func runAudioTest() -> Int32 {
+    var code: Int32 = 1
+    var finished = false
+    Task {
+      code = await audioTest()
+      await MainActor.run { finished = true }
+    }
+    while !finished {
+      RunLoop.main.run(mode: .default, before: Date().addingTimeInterval(0.05))
+    }
+    return code
+  }
+
+  private static func audioTest() async -> Int32 {
+    let authStatus = AVCaptureDevice.authorizationStatus(for: .audio)
+    let authText: String
+    switch authStatus {
+    case .authorized: authText = "authorized"
+    case .denied: authText = "denied"
+    case .restricted: authText = "restricted"
+    case .notDetermined: authText = "notDetermined"
+    @unknown default: authText = "unknown"
+    }
+    writeAudioTestLog("audio test: microphone=\(authText)")
+
+    let vp = await captureStats(forceNoVoiceProcessing: false)
+    writeAudioTestLog("audio test voiceProcessing: \(vp.text)")
+    let normal = await captureStats(forceNoVoiceProcessing: true)
+    writeAudioTestLog("audio test normal: \(normal.text)")
+    return (vp.hasData || normal.hasData) ? 0 : 1
+  }
+
+  private static func captureStats(forceNoVoiceProcessing: Bool) async -> (text: String, hasData: Bool) {
+    let capture = AudioCapture()
+    let stats = AudioStats()
+    do {
+      try capture.start(
+        forceNoVoiceProcessing: forceNoVoiceProcessing,
+        onChunk: { chunk in stats.add(chunk) },
+        onInterruption: { stats.interrupt() }
+      )
+    } catch {
+      return ("START FAILED — \(error.localizedDescription)", false)
+    }
+    try? await Task.sleep(nanoseconds: 2_000_000_000)
+    capture.stop()
+    let s = stats.snapshot()
+    let hasData = s.chunks > 0 && s.samples > 0
+    let text = "chunks=\(s.chunks) samples=\(s.samples) rms=\(String(format: "%.6f", s.rms)) peak=\(String(format: "%.6f", s.peak)) interrupted=\(s.interrupted)"
+    return (text, hasData)
+  }
+
+  private static func writeAudioTestLog(_ line: String) {
+    print(line)
+    let dir = ModelStore.directory.deletingLastPathComponent()
+    try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+    let file = dir.appendingPathComponent("audio-test.log")
+    if let handle = try? FileHandle(forWritingTo: file) {
+      handle.seekToEndOfFile()
+      handle.write(Data((line + "\n").utf8))
+      try? handle.close()
+    } else {
+      try? (line + "\n").write(to: file, atomically: true, encoding: .utf8)
+    }
+  }
+
+  private final class AudioStats: @unchecked Sendable {
+    private let lock = NSLock()
+    private var chunks = 0
+    private var samples = 0
+    private var sumSquares = 0.0
+    private var peak: Float = 0
+    private var interrupted = false
+
+    func add(_ chunk: [Float]) {
+      lock.lock()
+      chunks += 1
+      samples += chunk.count
+      for sample in chunk {
+        sumSquares += Double(sample) * Double(sample)
+        peak = max(peak, abs(sample))
+      }
+      lock.unlock()
+    }
+
+    func interrupt() {
+      lock.lock()
+      interrupted = true
+      lock.unlock()
+    }
+
+    func snapshot() -> (chunks: Int, samples: Int, rms: Double, peak: Float, interrupted: Bool) {
+      lock.lock()
+      defer { lock.unlock() }
+      let rms = samples > 0 ? sqrt(sumSquares / Double(samples)) : 0
+      return (chunks, samples, rms, peak, interrupted)
+    }
+  }
 }
