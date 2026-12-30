@@ -1,14 +1,17 @@
 import AppKit
 import os
 
-private let log = Logger(subsystem: "click.aara.fnasr", category: "menu")
+private let log = Logger(subsystem: "com.hamedpro.fnasr", category: "menu")
 
 final class MenuBar: NSObject {
   private let item = NSStatusBar.system.statusItem(withLength: NSStatusItem.variableLength)
   private let statusItem = NSMenuItem(title: "Starting…", action: nil, keyEquivalent: "")
   private let languageItem = NSMenuItem(title: "Language: —", action: nil, keyEquivalent: "")
+  private let retryItem = NSMenuItem(title: "Retry…", action: #selector(retry), keyEquivalent: "")
   var onQuit: (() -> Void)?
   var onPermissions: (() -> Void)?
+  var onRetry: (() -> Void)?
+  var onRepair: (() -> Void)?
 
   override init() {
     super.init()
@@ -19,8 +22,13 @@ final class MenuBar: NSObject {
     menu.addItem(statusItem)
     menu.addItem(languageItem)
     menu.addItem(.separator())
-    menu.addItem(NSMenuItem(title: "Hold Fn to dictate", action: nil, keyEquivalent: ""))
+    let hint = NSMenuItem(title: "Hold Fn to dictate", action: nil, keyEquivalent: "")
+    hint.isEnabled = false
+    menu.addItem(hint)
     menu.addItem(NSMenuItem(title: "Grant Permissions…", action: #selector(grant), keyEquivalent: ""))
+    retryItem.isHidden = true
+    menu.addItem(retryItem)
+    menu.addItem(NSMenuItem(title: "Repair Models…", action: #selector(repair), keyEquivalent: ""))
     menu.addItem(.separator())
     menu.addItem(NSMenuItem(title: "Quit FnASR", action: #selector(quit), keyEquivalent: "q"))
     menu.items.forEach { $0.target = self }
@@ -37,6 +45,12 @@ final class MenuBar: NSObject {
     languageItem.title = "Language: \(InputLanguage.title(for: code)) (keyboard)"
   }
 
+  func setRetryVisible(_ visible: Bool) {
+    retryItem.isHidden = !visible
+  }
+
   @objc private func grant() { onPermissions?() }
+  @objc private func retry() { onRetry?() }
+  @objc private func repair() { onRepair?() }
   @objc private func quit() { onQuit?() }
 }

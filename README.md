@@ -2,7 +2,7 @@
 
 Hold **Fn**. Speak. Release. The words land where your cursor is.
 
-FnASR is a tiny macOS menu-bar dictation app. Speech stays on your Mac. The engine is [TinyASR](https://github.com/dkaraush/tinyasr). Persian and English follow the keyboard you are already using.
+FnASR is a tiny macOS menu-bar dictation app. Speech stays on your Mac. The engine is [TinyASR](https://github.com/dkaraush/tinyasr). English and Persian follow the keyboard you are already using.
 
 ## Install
 
@@ -14,37 +14,41 @@ cd fnasr
 ./scripts/install.sh
 ```
 
-`install.sh` fetches TinyASR **source only** (not the 2 GB model tree), builds `FnASR.app`, copies it to `/Applications`, and opens it.
+`install.sh` fetches TinyASR **source only** (not the model tree), builds `FnASR.app`, copies it to `/Applications`, and opens it.
 
-On first launch the app downloads about 72 MB of official packs from Hugging Face:
+On first launch the app downloads four official packs (about 72 MB compressed) from a pinned Hugging Face revision:
 
 - `fa.tzf.gz`
 - `en-ru-uk.tzf.gz`
 - `silero_vad.onnx.gz`
 - `tinypar.tpar.gz`
 
-They are cached in `~/Library/Application Support/FnASR/models/` and loaded into memory until you quit.
+Every download is verified with SHA-256 before and after unpacking; failed downloads are retried and never leave a half-written model behind. Unpacked models are cached in `~/Library/Application Support/FnASR/models/` and loaded into memory until you quit. **Repair Models…** in the menu redownloads them.
 
 ## Permissions
 
-macOS will ask for:
+macOS asks once for:
 
 1. **Microphone**
 2. **Accessibility** — so FnASR can see Fn and type at the caret
 
-If the Fn tap does not start, open **System Settings → Privacy & Security → Accessibility** and enable FnASR.
+If a prompt is dismissed, open **System Settings → Privacy & Security → Accessibility** (on newer macOS: **Device Control and Data Access**), enable FnASR, then choose **Grant Permissions…** from the menu bar item. The app keeps checking and becomes ready as soon as both permissions are granted.
 
-Set **System Settings → Keyboard → Press fn key to → Do Nothing**. Otherwise macOS dictation or emoji can steal the same key.
+Local builds are signed with a stable **FnASR Local Signing** certificate so the Accessibility grant survives rebuilds. Ad-hoc signing (`codesign --sign -`) would pin the grant to the binary hash and make macOS ask again after every build.
+
+Set **System Settings → Keyboard → Press fn key to → Do Nothing** so macOS dictation or emoji does not react to the same key. Fn chords such as Fn+Delete and Fn+arrows keep working normally and do not start dictation.
 
 ## Use
 
 1. Leave FnASR running. The menu bar shows **Fn**. There is no Dock icon.
 2. Switch the keyboard to Persian or English. The menu shows which language the next hold will use.
 3. Click in any text field.
-4. Hold **Fn**, speak, release. A small box shows live words. Committed words are typed into the field.
-5. Quit from the menu bar when you want dictation off.
+4. Hold **Fn**, speak, release. A small box shows live words; committed words are typed into the field.
+5. Press **Esc** while holding Fn to cancel without typing. Switching to another app also cancels typing.
+6. Dictation is refused while macOS secure input (password fields) is active.
+7. Quit from the menu bar when you want dictation off.
 
-## Build
+## Build & test
 
 ```bash
 ./scripts/build-tinyasr.sh
@@ -52,13 +56,19 @@ Set **System Settings → Keyboard → Press fn key to → Do Nothing**. Otherwi
 ./scripts/build-app.sh
 ```
 
-The app bundle is `.build/FnASR.app`.
+The app bundle is `.build/FnASR.app`. The scripts compile with `swiftc` directly (there is no `Package.swift`). The binary targets macOS 14.
 
-Swift Package Manager on some Command Line Tools installs cannot compile `Package.swift`. The scripts use `swiftc` directly.
+Diagnostics:
+
+```bash
+.build/FnASR.app/Contents/MacOS/FnASR --diagnose
+```
+
+This prints permission status, verifies the model files, and loads the engine with an empty session.
 
 ## This machine
 
-FnASR was built and installed on the author’s Mac at `/Applications/FnASR.app`. Start it with:
+FnASR was built and installed on the author's Mac at `/Applications/FnASR.app`. Start it with:
 
 ```bash
 open /Applications/FnASR.app

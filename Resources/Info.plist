@@ -7,7 +7,7 @@
   <key>CFBundleExecutable</key>
   <string>FnASR</string>
   <key>CFBundleIdentifier</key>
-  <string>click.aara.fnasr</string>
+  <string>com.hamedpro.fnasr</string>
   <key>CFBundleInfoDictionaryVersion</key>
   <string>6.0</string>
   <key>CFBundleName</key>

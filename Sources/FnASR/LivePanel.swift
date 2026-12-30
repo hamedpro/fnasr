@@ -16,12 +16,14 @@ final class LivePanel {
     panel.isOpaque = false
     panel.backgroundColor = .clear
     panel.hasShadow = true
+    panel.appearance = NSAppearance(named: .darkAqua)
     panel.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary]
     panel.hidesOnDeactivate = false
 
     let box = NSVisualEffectView(frame: panel.contentView!.bounds)
     box.autoresizingMask = [.width, .height]
     box.material = .hudWindow
+    box.blendingMode = .behindWindow
     box.state = .active
     box.wantsLayer = true
     box.layer?.cornerRadius = 12
@@ -29,7 +31,7 @@ final class LivePanel {
     label.frame = NSRect(x: 16, y: 14, width: 388, height: 44)
     label.autoresizingMask = [.width, .height]
     label.font = .systemFont(ofSize: 16)
-    label.textColor = .labelColor
+    label.textColor = .white
     label.maximumNumberOfLines = 2
     label.lineBreakMode = .byTruncatingHead
     box.addSubview(label)
@@ -38,9 +40,11 @@ final class LivePanel {
 
   func show(_ text: String) {
     label.stringValue = text.isEmpty ? "Listening…" : text
-    if let screen = NSScreen.main {
-      let frame = screen.visibleFrame
-      panel.setFrameOrigin(NSPoint(x: frame.midX - 210, y: frame.minY + 48))
+    let mouse = NSEvent.mouseLocation
+    let screen = NSScreen.screens.first { $0.frame.contains(mouse) } ?? NSScreen.main
+    if let frame = screen?.visibleFrame {
+      let x = min(max(frame.midX - 210, frame.minX + 8), frame.maxX - 428)
+      panel.setFrameOrigin(NSPoint(x: x, y: frame.minY + 48))
     }
     panel.orderFrontRegardless()
   }

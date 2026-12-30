@@ -11,10 +11,7 @@ struct Transcript: Equatable {
   var tail: [Word] = []
 
   var committedText: String { Self.join(committed) }
-  var liveText: String {
-    let parts = [Self.join(committed), Self.join(open), Self.join(tail)].filter { !$0.isEmpty }
-    return parts.joined(separator: " ")
-  }
+  var liveText: String { Self.join(committed + open + tail) }
 
   mutating func apply(_ events: [[String: Any]]) {
     for event in events {
@@ -38,9 +35,15 @@ struct Transcript: Equatable {
 
   static func parse(_ json: String) -> [[String: Any]] {
     guard let data = json.data(using: .utf8),
-          let value = try? JSONSerialization.jsonObject(with: data) as? [[String: Any]]
+          let value = try? JSONSerialization.jsonObject(with: data)
     else { return [] }
-    return value
+    if let rows = value as? [[String: Any]] { return rows }
+    guard let rows = value as? [Any] else { return [] }
+    return rows.compactMap { row in
+      if let dict = row as? [String: Any] { return dict }
+      if let dict = row as? NSDictionary { return dict as? [String: Any] }
+      return nil
+    }
   }
 
   static func join(_ words: [Word]) -> String {
@@ -57,20 +60,78 @@ struct Transcript: Equatable {
   }
 
   private static func words(_ value: Any?) -> [Word] {
-    guard let rows = value as? [[String: Any]] else { return [] }
+    let rows: [[String: Any]]
+    if let typed = value as? [[String: Any]] {
+      rows = typed
+    } else if let any = value as? [Any] {
+      rows = any.compactMap { row in
+        if let dict = row as? [String: Any] { return dict }
+        if let dict = row as? NSDictionary { return dict as? [String: Any] }
+        return nil
+      }
+    } else {
+      return []
+    }
     return rows.compactMap { row in
       guard let text = row["text"] as? String else { return nil }
-      return Word(text: text, join: row["join"] as? Bool ?? false)
+      let join = (row["join"] as? Bool) ?? (row["join"] as? NSNumber)?.boolValue ?? false
+      return Word(text: text, join: join)
     }
   }
 }
 
+enum TypeAction: Equatable {
+  case backspace(Int)
+  case text(String)
+  case newline
+}
+
+struct TypingPlan: Equatable {
+  var actions: [TypeAction] = []
+  var isEmpty: Bool { actions.isEmpty }
+}
+
 enum Typing {
-  static func delta(from typed: String, to next: String) -> (delete: Int, insert: String) {
-    if next.hasPrefix(typed) {
-      return (0, String(next.dropFirst(typed.count)))
-    }
+  /// Keeps each synthetic Unicode key event small; some apps drop or truncate
+  /// long strings passed to `CGEventKeyboardSetUnicodeString`.
+  static let maxChunkUTF16 = 16
+
+  static func plan(from typed: String, to next: String) -> TypingPlan {
+    guard typed != next else { return TypingPlan() }
     let shared = zip(typed, next).prefix { $0 == $1 }.count
-    return (typed.count - shared, String(next.dropFirst(shared)))
+    let deleteCount = typed.count - shared
+    let suffix = String(next.dropFirst(shared))
+
+    var actions: [TypeAction] = []
+    if deleteCount > 0 {
+      actions.append(.backspace(deleteCount))
+    }
+
+    var buffer = ""
+    var bufferUnits = 0
+
+    func flush() {
+      guard !buffer.isEmpty else { return }
+      actions.append(.text(buffer))
+      buffer = ""
+      bufferUnits = 0
+    }
+
+    for character in suffix {
+      if character == "\n" {
+        flush()
+        actions.append(.newline)
+        continue
+      }
+      let units = character.utf16.count
+      if bufferUnits > 0 && bufferUnits + units > maxChunkUTF16 {
+        flush()
+      }
+      buffer.append(character)
+      bufferUnits += units
+    }
+    flush()
+
+    return TypingPlan(actions: actions)
   }
 }

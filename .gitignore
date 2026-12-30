@@ -1,4 +1,6 @@
 .build/
+*.pem
+*.p12
 .swiftpm/
 DerivedData/
 Vendor/tinyasr/target/

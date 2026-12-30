@@ -1,9 +1,28 @@
 import AppKit
+import ApplicationServices
+import AVFoundation
+import Carbon
 import Foundation
+
+private let log = Log.app
+
+enum AppState: Equatable {
+  case starting
+  case needsPermissions
+  case downloading
+  case loadingModels
+  case ready
+  case listening
+  case finishing
+  case error(String)
+}
 
 @main
 enum FnASRMain {
   static func main() {
+    if CommandLine.arguments.contains("--diagnose") {
+      exit(Diagnostics.run())
+    }
     let app = NSApplication.shared
     let delegate = AppDelegate()
     app.delegate = delegate
@@ -12,85 +31,194 @@ enum FnASRMain {
   }
 }
 
+@MainActor
 final class AppDelegate: NSObject, NSApplicationDelegate {
   private let menu = MenuBar()
   private let panel = LivePanel()
   private let engine = Engine()
   private let audio = AudioCapture()
   private let hotkey = Hotkey()
+  private var state: AppState = .starting
   private var transcript = Transcript()
   private var typed = ""
-  private var holding = false
-  private var ready = false
+  private var generation = 0
+  private var holdLanguage = "en"
+  private var targetPID: pid_t?
+  private var booting = false
+  private var permissionTimer: Timer?
 
   func applicationDidFinishLaunching(_ notification: Notification) {
     menu.onQuit = { NSApp.terminate(nil) }
     menu.onPermissions = { [weak self] in self?.askPermissions() }
+    menu.onRetry = { [weak self] in self?.retryBoot() }
+    menu.onRepair = { [weak self] in self?.repairModels() }
+    hotkey.onDown = { [weak self] in self?.beginHold() }
+    hotkey.onUp = { [weak self] in self?.endHold() }
+    hotkey.onCancel = { [weak self] in self?.cancelHold(reason: "Cancelled") }
     refreshLanguage()
-    DistributedNotificationCenter.default.addObserver(
-      forName: NSNotification.Name("com.apple.Carbon.TISNotifySelectedKeyboardInputSourceChanged"),
+    NotificationCenter.default.addObserver(
+      forName: Notification.Name("com.apple.Carbon.TISNotifySelectedKeyboardInputSourceChanged"),
       object: nil,
       queue: .main
     ) { [weak self] _ in
-      self?.refreshLanguage()
+      Task { @MainActor in self?.refreshLanguage() }
     }
     Task { await boot() }
   }
 
   func applicationWillTerminate(_ notification: Notification) {
+    permissionTimer?.invalidate()
+    permissionTimer = nil
     hotkey.stop()
     audio.stop()
-    engine.cancel()
     panel.hide()
+    Task { await engine.cancel() }
   }
 
-  private func boot() async {
+  private func boot(repair: Bool = false) async {
+    guard !booting else { return }
+    booting = true
+    defer { booting = false }
+
+    permissionTimer?.invalidate()
+    permissionTimer = nil
+    hotkey.stop()
+    state = .starting
+    menu.setRetryVisible(false)
+
+    if AVCaptureDevice.authorizationStatus(for: .audio) == .notDetermined {
+      menu.setStatus("Requesting microphone…")
+      _ = await Permissions.requestMicrophone()
+    }
+    if !Permissions.accessibilityGranted() {
+      Permissions.promptAccessibilityOnce()
+    }
+
     do {
-      if !Permissions.microphoneGranted() {
-        menu.setStatus("Waiting for microphone…")
-        _ = await Permissions.requestMicrophone()
+      if repair {
+        ModelStore.removeAll()
       }
-      if !Permissions.accessibilityGranted() {
-        menu.setStatus("Waiting for Accessibility…")
-        Permissions.promptAccessibility()
-      }
+      state = .downloading
       menu.setStatus("Preparing models…")
       try await ModelStore.ensure { [weak self] text in
-        DispatchQueue.main.async {
-          self?.menu.setStatus(text)
-        }
+        Task { @MainActor in self?.updatePrepareStatus(text) }
       }
+      state = .loadingModels
       menu.setStatus("Loading models…")
-      try engine.load()
-      hotkey.onDown = { [weak self] in self?.beginHold() }
-      hotkey.onUp = { [weak self] in self?.endHold() }
-      ready = true
-      startHotkeyOrWait()
+      try await engine.load()
     } catch {
-      menu.setStatus(error.localizedDescription)
+      state = .error(error.localizedDescription)
+      menu.setRetryVisible(true)
+      menu.setStatus("Error: \(error.localizedDescription)")
+      Log.app.error("Boot failed: \(error.localizedDescription, privacy: .public)")
+      return
+    }
+
+    activateOrWaitForPermissions()
+  }
+
+  private func updatePrepareStatus(_ text: String) {
+    guard state == .downloading || state == .loadingModels || state == .starting else { return }
+    menu.setStatus(text)
+  }
+
+  private func activateOrWaitForPermissions() {
+    guard Permissions.microphoneGranted(), Permissions.accessibilityGranted() else {
+      state = .needsPermissions
+      menu.setStatus(permissionStatusText())
+      startPermissionTimer()
+      return
+    }
+    if tryStartTap() {
+      state = .ready
+      menu.setStatus("Ready — hold Fn")
+    } else {
+      state = .needsPermissions
+      menu.setStatus("Accessibility needed for Fn")
+      startPermissionTimer()
     }
   }
 
-  private func startHotkeyOrWait() {
-    if hotkey.start() {
-      menu.setStatus("Ready — hold Fn")
+  private func permissionStatusText() -> String {
+    let mic = Permissions.microphoneGranted()
+    let ax = Permissions.accessibilityGranted()
+    switch (mic, ax) {
+    case (false, false): return "Grant Microphone and Accessibility"
+    case (false, true): return "Microphone permission required"
+    case (true, false): return "Accessibility needed for Fn"
+    case (true, true): return "Ready — hold Fn"
+    }
+  }
+
+  private func startPermissionTimer() {
+    permissionTimer?.invalidate()
+    permissionTimer = Timer.scheduledTimer(withTimeInterval: 1, repeats: true) { [weak self] timer in
+      Task { @MainActor in self?.pollPermissions(timer) }
+    }
+  }
+
+  private func pollPermissions(_ timer: Timer) {
+    guard state == .needsPermissions else {
+      timer.invalidate()
+      permissionTimer = nil
       return
     }
-    menu.setStatus("Accessibility needed for Fn")
-    Timer.scheduledTimer(withTimeInterval: 1, repeats: true) { [weak self] timer in
-      guard let self else { timer.invalidate(); return }
-      if self.hotkey.start() {
-        timer.invalidate()
-        self.menu.setStatus("Ready — hold Fn")
-      }
+    refreshLanguage()
+    guard Permissions.microphoneGranted(), Permissions.accessibilityGranted() else {
+      menu.setStatus(permissionStatusText())
+      return
     }
+    if tryStartTap() {
+      timer.invalidate()
+      permissionTimer = nil
+      state = .ready
+      menu.setStatus("Ready — hold Fn")
+    } else {
+      menu.setStatus("Accessibility needed for Fn")
+    }
+  }
+
+  @discardableResult
+  private func tryStartTap() -> Bool {
+    guard Permissions.accessibilityGranted() else { return false }
+    if hotkey.start() {
+      Log.app.info("Hotkey tap started")
+      return true
+    }
+    return false
   }
 
   private func askPermissions() {
     Task {
-      _ = await Permissions.requestMicrophone()
-      Permissions.promptAccessibility()
+      var needMicrophone = !Permissions.microphoneGranted()
+      if needMicrophone {
+        _ = await Permissions.requestMicrophone()
+        needMicrophone = !Permissions.microphoneGranted()
+      }
+      if !Permissions.accessibilityGranted() {
+        Permissions.openAccessibilitySettings()
+      } else if needMicrophone {
+        Permissions.openMicrophoneSettings()
+      }
+      if state == .needsPermissions {
+        menu.setStatus(permissionStatusText())
+        startPermissionTimer()
+      }
     }
+  }
+
+  private func retryBoot() {
+    guard !booting else { return }
+    Task { await boot() }
+  }
+
+  private func repairModels() {
+    guard !booting else { return }
+    guard state != .listening, state != .finishing else {
+      menu.setStatus("Cannot repair while listening")
+      return
+    }
+    Task { await boot(repair: true) }
   }
 
   private func refreshLanguage() {
@@ -98,57 +226,127 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
   }
 
   private func beginHold() {
-    guard ready, !holding else { return }
+    guard state == .ready else { return }
     guard Permissions.microphoneGranted(), Permissions.accessibilityGranted() else {
-      menu.setStatus("Grant microphone and Accessibility")
-      askPermissions()
+      state = .needsPermissions
+      menu.setStatus(permissionStatusText())
+      startPermissionTimer()
       return
     }
-    holding = true
+    guard !IsSecureEventInputEnabled() else {
+      menu.setStatus("Secure input is active — dictation unavailable")
+      return
+    }
+
+    generation &+= 1
+    let gen = generation
+    holdLanguage = InputLanguage.current()
+    refreshLanguage()
     transcript = Transcript()
     typed = ""
-    let language = InputLanguage.current()
-    refreshLanguage()
-    do {
-      try engine.start(language: language)
-      try audio.start { [weak self] chunk in
-        self?.handleAudio(chunk)
-      }
-      panel.show("")
-      menu.setStatus("Listening…")
-    } catch {
-      holding = false
-      menu.setStatus(error.localizedDescription)
-    }
-  }
+    targetPID = NSWorkspace.shared.frontmostApplication?.processIdentifier
+    state = .listening
+    menu.setStatus("Listening…")
+    Log.app.info("Hold started for \(self.holdLanguage, privacy: .public)")
 
-  private func handleAudio(_ chunk: [Float]) {
-    guard holding else { return }
-    let json = engine.push(chunk)
-    DispatchQueue.main.async { [weak self] in
-      self?.apply(json, finished: false)
+    let language = holdLanguage
+    let engine = self.engine
+    Task { [weak self] in
+      guard let self else { return }
+      do {
+        try await engine.start(language: language)
+        guard gen == self.generation, self.state == .listening else {
+          await engine.cancel()
+          return
+        }
+        try self.audio.start(
+          onChunk: { chunk in
+            engine.push(chunk) { json in
+              Task { @MainActor in
+                guard gen == self.generation else { return }
+                self.apply(json, finished: false)
+              }
+            }
+          },
+          onInterruption: {
+            Task { @MainActor in
+              self.cancelHold(reason: "Audio device changed — cancelled")
+            }
+          }
+        )
+        guard gen == self.generation, self.state == .listening else {
+          self.audio.stop()
+          await engine.cancel()
+          return
+        }
+        self.panel.show("")
+      } catch {
+        await engine.cancel()
+        self.audio.stop()
+        self.panel.hide()
+        guard gen == self.generation else { return }
+        if self.state == .listening { self.state = .ready }
+        self.menu.setStatus("Could not start: \(error.localizedDescription)")
+        Log.app.error("Hold start failed: \(error.localizedDescription, privacy: .public)")
+      }
     }
   }
 
   private func endHold() {
-    guard holding else { return }
-    holding = false
+    guard state == .listening else { return }
+    state = .finishing
     audio.stop()
-    let json = engine.finish()
-    apply(json, finished: true)
+    panel.show("Finishing…")
+    menu.setStatus("Finishing…")
+    let gen = generation
+    let engine = self.engine
+    Task {
+      let json = await engine.finish()
+      guard gen == self.generation else { return }
+      apply(json, finished: true)
+      panel.hide()
+      if state == .finishing {
+        state = .ready
+        menu.setStatus("Ready — hold Fn")
+      }
+      Log.app.info("Hold finished")
+    }
+  }
+
+  private func cancelHold(reason: String) {
+    guard state == .listening || state == .finishing else { return }
+    generation &+= 1
+    audio.stop()
     panel.hide()
-    menu.setStatus("Ready — hold Fn")
+    let engine = self.engine
+    Task { await engine.cancel() }
+    state = .ready
+    menu.setStatus("\(reason) — hold Fn")
+    Log.app.info("Hold cancelled: \(reason, privacy: .public)")
   }
 
   private func apply(_ json: String, finished: Bool) {
-    transcript.apply(Transcript.parse(json))
-    panel.show(transcript.liveText)
-    let next = transcript.committedText
-    let change = Typing.delta(from: typed, to: next)
-    if change.delete > 0 || !change.insert.isEmpty {
-      Typer.apply(delete: change.delete, insert: change.insert)
-      typed = next
+    guard state == .listening || state == .finishing else { return }
+    if let targetPID, NSWorkspace.shared.frontmostApplication?.processIdentifier != targetPID {
+      if !finished {
+        cancelHold(reason: "Focus changed — cancelled")
+      }
+      return
     }
-    if finished { panel.hide() }
+    transcript.apply(Transcript.parse(json))
+    let next = transcript.committedText
+    let plan = Typing.plan(from: typed, to: next)
+    if !finished {
+      panel.show(transcript.liveText)
+    }
+    guard !plan.isEmpty else { return }
+    guard Permissions.accessibilityGranted(), !IsSecureEventInputEnabled() else {
+      if !finished {
+        cancelHold(reason: "Typing unavailable — cancelled")
+      }
+      return
+    }
+    Typer.apply(plan)
+    typed = next
   }
 }
