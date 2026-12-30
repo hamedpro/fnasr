@@ -244,9 +244,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     Task { await boot(repair: true) }
   }
 
-  private func inputSourceLabel() -> String {
-    let mode = audio.isVoiceProcessingActive ? "Voice Processing" : "Standard"
-    return "\(AudioInputSource.currentName()) · \(mode)"
+  private func panelLanguage() -> String {
+    InputLanguage.title(for: holdLanguage)
   }
 
   private func refreshLanguage() {
@@ -360,7 +359,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
           self.audio.stop()
           return
         }
-        self.panel.show("", source: self.inputSourceLabel())
+        self.panel.show("", language: self.panelLanguage())
       } catch {
         await engine.cancel()
         self.outputMute.restore()
@@ -381,7 +380,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     stopInactivityTimer()
     outputMute.restore()
     audio.stop()
-    panel.show("Finishing…", source: inputSourceLabel())
+    panel.show("Finishing…", language: panelLanguage())
     menu.setStatus("Finishing…")
     let gen = generation
     let engine = self.engine
@@ -428,7 +427,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     let next = transcript.committedText
     let plan = Typing.plan(from: typed, to: next)
     if !finished {
-      panel.show(transcript.liveText, source: inputSourceLabel())
+      panel.show(transcript.liveText, language: panelLanguage())
     }
     guard !plan.isEmpty else { return }
     guard Permissions.accessibilityGranted(), !IsSecureEventInputEnabled() else {

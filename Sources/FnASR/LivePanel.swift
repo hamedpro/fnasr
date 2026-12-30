@@ -3,7 +3,7 @@ import AppKit
 final class LivePanel {
   private let panel: NSPanel
   private let label = NSTextField(labelWithString: "")
-  private let sourceLabel = NSTextField(labelWithString: "")
+  private let languageLabel = NSTextField(labelWithString: "")
 
   init() {
     panel = NSPanel(
@@ -37,20 +37,20 @@ final class LivePanel {
     label.lineBreakMode = .byTruncatingHead
     box.addSubview(label)
 
-    sourceLabel.frame = NSRect(x: 16, y: 12, width: 388, height: 18)
-    sourceLabel.autoresizingMask = [.width, .minYMargin]
-    sourceLabel.font = .systemFont(ofSize: 11, weight: .medium)
-    sourceLabel.textColor = NSColor(white: 1, alpha: 0.72)
-    sourceLabel.maximumNumberOfLines = 1
-    sourceLabel.lineBreakMode = .byTruncatingMiddle
-    box.addSubview(sourceLabel)
+    languageLabel.frame = NSRect(x: 16, y: 12, width: 388, height: 18)
+    languageLabel.autoresizingMask = [.width, .minYMargin]
+    languageLabel.font = .systemFont(ofSize: 11, weight: .medium)
+    languageLabel.textColor = NSColor(white: 1, alpha: 0.72)
+    languageLabel.maximumNumberOfLines = 1
+    languageLabel.lineBreakMode = .byTruncatingMiddle
+    box.addSubview(languageLabel)
 
     panel.contentView = box
   }
 
-  func show(_ text: String, source: String) {
+  func show(_ text: String, language: String) {
     label.stringValue = text.isEmpty ? "Listening…" : text
-    sourceLabel.stringValue = "Input: \(source)"
+    languageLabel.stringValue = "Language: \(language)"
     let mouse = NSEvent.mouseLocation
     let screen = NSScreen.screens.first { $0.frame.contains(mouse) } ?? NSScreen.main
     if let frame = screen?.visibleFrame {
