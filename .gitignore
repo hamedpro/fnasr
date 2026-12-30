@@ -1,0 +1,7 @@
+.build/
+.swiftpm/
+DerivedData/
+Vendor/tinyasr/target/
+*.app
+.DS_Store
+xcuserdata/
