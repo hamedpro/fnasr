@@ -99,9 +99,9 @@ final class Hotkey {
         return nil
       }
       if (key == 36 || key == 76), isActive?() == true {
-        Log.hotkey.debug("Cancelled with Return")
+        Log.hotkey.debug("Cancelled with Return — passing keystroke through")
         onCancel?()
-        return nil
+        return Unmanaged.passUnretained(event)
       }
       if held {
         chorded = true
