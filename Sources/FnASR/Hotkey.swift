@@ -14,6 +14,7 @@ final class Hotkey {
   private var rightCommandDown = false
   private var rightCommandChorded = false
   private var lastRightCommandTap: UInt64?
+  private var rightCommandSuppressUntil: UInt64?
   private let doubleTapInterval: UInt64 = 400_000_000
 
   func start() -> Bool {
@@ -50,6 +51,7 @@ final class Hotkey {
     rightCommandDown = false
     rightCommandChorded = false
     lastRightCommandTap = nil
+    rightCommandSuppressUntil = nil
   }
 
   private func handle(type: CGEventType, event: CGEvent) -> Unmanaged<CGEvent>? {
@@ -96,6 +98,11 @@ final class Hotkey {
         onCancel?()
         return nil
       }
+      if (key == 36 || key == 76), isActive?() == true {
+        Log.hotkey.debug("Cancelled with Return")
+        onCancel?()
+        return nil
+      }
       if held {
         chorded = true
       }
@@ -119,6 +126,22 @@ final class Hotkey {
     rightCommandChorded = false
     guard !wasChord else {
       lastRightCommandTap = nil
+      return
+    }
+
+    if let suppress = rightCommandSuppressUntil, event.timestamp < suppress {
+      rightCommandSuppressUntil = nil
+      lastRightCommandTap = nil
+      Log.hotkey.debug("Right Command tap swallowed after cancel")
+      return
+    }
+    rightCommandSuppressUntil = nil
+
+    if isActive?() == true {
+      lastRightCommandTap = nil
+      rightCommandSuppressUntil = event.timestamp &+ doubleTapInterval
+      Log.hotkey.debug("Cancelled with Right Command")
+      onCancel?()
       return
     }
 
