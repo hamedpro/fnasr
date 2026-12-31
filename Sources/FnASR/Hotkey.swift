@@ -11,6 +11,11 @@ final class Hotkey {
   private var held = false
   private var chorded = false
 
+  private var rightCommandDown = false
+  private var rightCommandChorded = false
+  private var lastRightCommandTap: UInt64?
+  private let doubleTapInterval: UInt64 = 400_000_000
+
   func start() -> Bool {
     stop()
     guard AXIsProcessTrustedWithOptions(nil) else { return false }
@@ -42,6 +47,9 @@ final class Hotkey {
     source = nil
     held = false
     chorded = false
+    rightCommandDown = false
+    rightCommandChorded = false
+    lastRightCommandTap = nil
   }
 
   private func handle(type: CGEventType, event: CGEvent) -> Unmanaged<CGEvent>? {
@@ -53,6 +61,10 @@ final class Hotkey {
     let key = event.getIntegerValueField(.keyboardEventKeycode)
 
     if type == .flagsChanged {
+      if key == 54 {
+        handleRightCommandDown(!rightCommandDown, event: event)
+        return Unmanaged.passUnretained(event)
+      }
       if key == 63 {
         let down = event.flags.contains(.maskSecondaryFn)
         if down && !held {
@@ -72,6 +84,9 @@ final class Hotkey {
       if held {
         chorded = true
       }
+      if rightCommandDown {
+        rightCommandChorded = true
+      }
       return Unmanaged.passUnretained(event)
     }
 
@@ -84,7 +99,38 @@ final class Hotkey {
       if held {
         chorded = true
       }
+      if rightCommandDown {
+        rightCommandChorded = true
+      }
     }
     return Unmanaged.passUnretained(event)
+  }
+
+  private func handleRightCommandDown(_ down: Bool, event: CGEvent) {
+    rightCommandDown = down
+    if down {
+      let modifiers: CGEventFlags = [.maskShift, .maskControl, .maskAlternate, .maskSecondaryFn]
+      rightCommandChorded = !event.flags.intersection(modifiers).isEmpty
+      return
+    }
+
+    let modifiers: CGEventFlags = [.maskShift, .maskControl, .maskAlternate, .maskSecondaryFn]
+    let wasChord = rightCommandChorded || !event.flags.intersection(modifiers).isEmpty
+    rightCommandChorded = false
+    guard !wasChord else {
+      lastRightCommandTap = nil
+      return
+    }
+
+    if let last = lastRightCommandTap,
+      event.timestamp >= last,
+      event.timestamp - last <= doubleTapInterval
+    {
+      lastRightCommandTap = nil
+      Log.hotkey.debug("Right Command double-tapped")
+      onToggle?()
+    } else {
+      lastRightCommandTap = event.timestamp
+    }
   }
 }
